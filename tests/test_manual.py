@@ -1,4 +1,5 @@
 """Manual decisions never silently invent identity or overwrite video files."""
+import os
 import json
 import unittest
 from pathlib import Path
@@ -71,6 +72,7 @@ class ManualTests(unittest.TestCase):
             with self.assertRaises(FileExistsError): move_manual(source,target,root/'log',{})
             self.assertEqual(source.read_bytes(),b'source'); self.assertEqual(target.read_bytes(),b'existing')
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows-only behaviour')
     def test_cross_volume_copy_then_remove_source(self):
         with test_directory() as temp:
             root=Path(temp); source=root/'source.mkv'; source.write_bytes(b'cross volume')

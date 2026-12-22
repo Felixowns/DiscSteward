@@ -108,6 +108,7 @@ class DiscStewardTests(unittest.TestCase):
             eject.assert_called_once_with('F:/')
             self.assertIn('Drive busy',messages[-1]); self.assertIn('Continuing with mapping',messages[-1])
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows-only behaviour')
     def test_eject_native_call_closes_handle_and_rejects_non_optical_drives(self):
         kernel=Mock(); kernel.GetDriveTypeW.return_value=3
         with patch('bluray_map.automation.ctypes.WinDLL',return_value=kernel):
@@ -177,6 +178,7 @@ class DiscStewardTests(unittest.TestCase):
         with patch('bluray_map.automation.windows_volume_label', return_value='Windows Label'):
             self.assertEqual(disc_folder_name('F:/VIDEO_TS', 'Nikita Season 2 Disc 1'), 'Nikita Season 2 Disc 1')
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows-only behaviour')
     def test_dvd_auto_folder_uses_windows_label_then_timestamp_type(self):
         with patch('bluray_map.automation.windows_volume_label', return_value='DVD Season Two'):
             self.assertEqual(disc_folder_name('F:/VIDEO_TS'), 'DVD Season Two')

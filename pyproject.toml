@@ -16,6 +16,7 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Win32 (MS Windows)",
     "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Multimedia :: Video",
@@ -37,6 +38,7 @@ namespaces = false
 [project.scripts]
 discsteward = "bluray_map.cli:main"
 bluray-map = "bluray_map.cli:main"
+discsteward-sort = "bluray_map.autosort:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

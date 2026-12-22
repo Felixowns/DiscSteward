@@ -66,7 +66,7 @@ def move_file_no_replace(source, target):
             os.link(source,target)
             source.unlink()
     except OSError as error:
-        if error.errno != errno.EXDEV: raise
+        if error.errno not in (errno.EXDEV, errno.EPERM, errno.EOPNOTSUPP): raise  # exFAT has no links
         # Cross-volume copy reserves the destination exclusively, then removes
         # the source only after a complete copy. Existing files cannot be replaced.
         with target.open('xb') as output:

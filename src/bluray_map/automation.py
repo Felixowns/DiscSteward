@@ -12,6 +12,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
+from .dvdimage import is_image, navigation, volume_label
 from .timeformat import format_duration
 
 
@@ -58,6 +59,17 @@ def makemkv_disc_name(executable, drive_index):
     return ''
 
 
+def optical_device(source):
+    """Return the /dev/srN node a Linux source names (following /dev/cdrom), or ''."""
+    if os.name == 'nt': return ''
+    device = os.path.realpath(str(source))
+    return device if re.fullmatch(r'/dev/sr\d+', device) else ''
+
+
+def optical_devices():
+    return [] if os.name == 'nt' else sorted(str(p) for p in Path('/dev').glob('sr[0-9]*'))
+
+
 def windows_volume_label(source):
     """Return a mounted optical volume's Windows label, if Windows exposes one."""
     drive = PureWindowsPath(source).drive
@@ -87,12 +99,13 @@ def resolve_rip_drive(executable, source):
     Older MakeMKV versions without device paths cannot be validated safely.
     Enumerating drives is read-only; disc:9999 is MakeMKV's documented listing.
     """
+    device = optical_device(source)
     path = PureWindowsPath(source)
-    if (not re.fullmatch(r'[A-Za-z]:', path.drive) or not path.root
+    if not device and (not re.fullmatch(r'[A-Za-z]:', path.drive) or not path.root
             or len(path.parts) > 2
             or (len(path.parts) == 2 and path.name.upper() not in ('BDMV', 'VIDEO_TS'))):
-        raise ValueError('Automated ripping requires an optical drive root (for example F:/). '
-                         'Use Make mapping for an extracted disc folder.')
+        raise ValueError('Automated ripping requires an optical drive root (for example F:/ or /dev/sr0). '
+                         'Use Make mapping for an extracted disc folder or image.')
     result = subprocess.run([executable, '--robot', '--cache=1', 'info', 'disc:9999'],
                             capture_output=True, text=True, encoding='utf-8', errors='replace',
                             timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -103,18 +116,20 @@ def resolve_rip_drive(executable, source):
         if not line.startswith('DRV:'): continue
         try:
             fields = next(csv.reader([line[4:]]))
-            if fields[6].rstrip('\\/').casefold() == path.drive.casefold():
+            if fields[6].rstrip('\\/').casefold() == (device or path.drive).casefold():
                 index = int(fields[0])
                 if index >= 0: matches.add(index)
         except (csv.Error, IndexError, ValueError): pass
     if len(matches) != 1:
-        raise ValueError(f'Cannot uniquely identify {path.drive} in MakeMKV. No ripping was started. '
+        raise ValueError(f'Cannot uniquely identify {device or path.drive} in MakeMKV. No ripping was started. '
                          'Check the source drive and update MakeMKV if its drive list lacks device paths.')
     return matches.pop()
 
 
 def disc_fingerprint(source):
     """Small navigation-file snapshot detects removal/replacement during preparation."""
+    if is_image(source):
+        with navigation(source) as folder: return disc_fingerprint(folder)
     root = Path(source)
     if root.name.upper() in ('BDMV', 'VIDEO_TS'): root = root.parent
     files = sorted((root/'BDMV'/'PLAYLIST').glob('*.mpls'))
@@ -148,6 +163,12 @@ def eject_disc(source):
     handle. No volume dismount or forced unlocking is needed.
     https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-ioctl_storage_eject_media
     """
+    device = optical_device(source)
+    if device:
+        try: result = subprocess.run(['eject', device], capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired as error: raise OSError(f'{device} did not eject in time') from error
+        if result.returncode: raise OSError(result.stderr.strip() or f'eject failed for {device}')
+        return device
     drive = PureWindowsPath(source).drive
     if os.name != 'nt' or not re.fullmatch(r'[A-Za-z]:', drive):
         raise ValueError('Automatic eject requires a Windows optical drive letter.')
@@ -184,7 +205,8 @@ def run_rip_and_eject(command, log_path, notify, source, expected_fingerprint=No
     # Robot output identifies the actual MakeMKV drive when it supplies a
     # Windows device path. Older versions can omit that field.
     disc_id = next((int(arg[5:]) for arg in command if re.fullmatch(r'disc:\d+', arg)), None)
-    if drives.get(disc_id) and PureWindowsPath(drives[disc_id]).drive.casefold() != PureWindowsPath(source).drive.casefold():
+    def drive_of(value): return optical_device(value) or PureWindowsPath(value).drive.casefold()
+    if drives.get(disc_id) and drive_of(drives[disc_id]) != drive_of(source):
         raise RuntimeError('MakeMKV reported a different drive from the prepared source. '
                            'Automatic mapping and eject stopped; inspect the rip log before continuing.')
     eject_source = drives.get(disc_id) or source
@@ -329,7 +351,7 @@ def run_rip(command, log_path, notify, interval=300, check_disc=None):
                     if line.startswith('DRV:'):
                         try:
                             fields = next(csv.reader([line[4:]]))
-                            if re.fullmatch(r'[A-Za-z]:[\\/]?', fields[6]):
+                            if re.fullmatch(r'[A-Za-z]:[\\/]?|/dev/sr\d+', fields[6]):
                                 drives[int(fields[0])] = fields[6]
                         except (csv.Error, IndexError, ValueError):
                             pass

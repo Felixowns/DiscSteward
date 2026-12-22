@@ -1,4 +1,4 @@
-"""DiscSteward: Windows disc ripping, mapping and Plex naming application."""
+"""DiscSteward: disc ripping, mapping and Plex naming application."""
 from __future__ import annotations
 import json, os, queue, re, shutil, subprocess, threading
 from pathlib import Path
@@ -25,9 +25,13 @@ from bluray_map.episode_order import verified_identity, ASSUMPTION
 from bluray_map.automation import resolve_rip_drive, disc_fingerprint
 from bluray_map.automation import DiscChanged, require_disc
 from bluray_map.subtitles import GUIDANCE, match_folder, apply_matches, standalone_result, report_lines
+from bluray_map.automation import optical_devices
+from bluray_map.dvdimage import navigation, volume_label, is_image
+from bluray_map.jellyfin_dialog import MovieWindow
 from bluray_map.renames import completed_renames, rename_summary, record_rename
 
-SETTINGS=Path(os.environ.get("APPDATA",Path.home())) / "DiscSteward" / "settings.json"
+CONFIG_HOME=os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or (Path.home() if os.name=="nt" else Path.home()/".config")
+SETTINGS=Path(CONFIG_HOME) / "DiscSteward" / "settings.json"
 LEGACY_SETTINGS=SETTINGS.parent.parent / "BluRayEpisodeMapper" / "settings.json"
 # Settings are intentionally stored outside the copied tool folder so an update
 # to the tool does not make the user choose their disc, rip, and FFmpeg paths again.
@@ -73,7 +77,7 @@ class App(tk.Tk):
         self.subtitles=tk.StringVar(value=saved.get('subtitles',''))
         self.existing_files=tk.StringVar(value=saved.get('existing_files',''))
         self.existing_series=tk.StringVar(value=saved.get('existing_series',''))
-        self.disc=tk.StringVar(value=saved.get("disc","")); self.rips=tk.StringVar(value=saved.get("rips","")); self.library=tk.StringVar(value=saved.get("library","")); self.makemkv=tk.StringVar(value=saved.get("makemkv","")); self.makemkvcon=tk.StringVar(value=saved.get("makemkvcon","")); self.profile=tk.StringVar(value=saved.get("profile","")); self.drive_number=tk.StringVar(value=saved.get("drive_number","0")); self.ffprobe=tk.StringVar(value=saved.get("ffprobe") or shutil.which("ffprobe") or ""); self.convention=tk.StringVar(value=saved.get("convention","Plex TV Series")); self.audio_language=tk.StringVar(value=saved.get("audio_language","English")); self.auto_accept=tk.BooleanVar(value=saved.get("auto_accept",False)); self.watch_new=tk.BooleanVar(value=False); self.last_result=None; self.prepared_scan=None; self.prepared_database=None; self.prepared_local=None; self.prepared_context=None; self.automation_busy=False; self.watch_stop=threading.Event(); self.last_disc_signature=None
+        self.movie_library=tk.StringVar(value=saved.get("movie_library","")); self.movie_mode=tk.BooleanVar(value=saved.get("movie_mode",False)); self.disc=tk.StringVar(value=saved.get("disc") or (optical_devices() or [""])[0]); self.rips=tk.StringVar(value=saved.get("rips","")); self.library=tk.StringVar(value=saved.get("library","")); self.makemkv=tk.StringVar(value=saved.get("makemkv") or shutil.which("makemkv") or ""); self.makemkvcon=tk.StringVar(value=saved.get("makemkvcon") or shutil.which("makemkvcon") or ""); self.profile=tk.StringVar(value=saved.get("profile","")); self.drive_number=tk.StringVar(value=saved.get("drive_number","0")); self.ffprobe=tk.StringVar(value=saved.get("ffprobe") or shutil.which("ffprobe") or ""); self.convention=tk.StringVar(value=saved.get("convention","Plex TV Series")); self.audio_language=tk.StringVar(value=saved.get("audio_language","English")); self.auto_accept=tk.BooleanVar(value=saved.get("auto_accept",False)); self.watch_new=tk.BooleanVar(value=False); self.last_result=None; self.prepared_scan=None; self.prepared_database=None; self.prepared_local=None; self.prepared_context=None; self.automation_busy=False; self.watch_stop=threading.Event(); self.last_disc_signature=None
         # Keep the settings only as tall as their contents; give spare height
         # to the log. On smaller screens the settings canvas can still scroll.
         self.columnconfigure(0,weight=1); self.rowconfigure(2,weight=1)
@@ -90,15 +94,16 @@ class App(tk.Tk):
         options=ttk.Frame(actions); options.pack(anchor='w',pady=(0,8))
         ttk.Checkbutton(options,text="Automatically accept safe Plex renames",variable=self.auto_accept).pack(side="left")
         ttk.Checkbutton(options,text="Watch for a newly loaded disc",variable=self.watch_new,command=self.toggle_watch).pack(side="left",padx=(16,0))
+        ttk.Checkbutton(options,text="Disc is a movie (sort for Jellyfin)",variable=self.movie_mode).pack(side="left",padx=(16,0))
         for group in [
             [('Automated rip, map & preview',self.automate),('Open MakeMKV',self.open_makemkv)],
             [('Prepare disc',self.prepare_disc),('Make mapping',self.run),('Preview and rename',self.rename),('Open saved mapping…',self.open_saved_mapping)],
             [('Manual match, rename and move',self.manual_review)],
-            [('Match existing / misnamed files…',self.match_existing)]]:
+            [('Match existing / misnamed files…',self.match_existing),('Sort a movie rip for Jellyfin…',self.sort_movie)]]:
             line=ttk.Frame(actions); line.pack(anchor='w',pady=4)
             for label,command in group:
                 ttk.Button(line,text=label,command=command).pack(side='left',padx=(0,8))
-        self.row(form,"Disc source (Blu-ray BDMV or DVD VIDEO_TS):",self.disc,True)
+        self.row(form,"Disc source (Blu-ray BDMV or DVD VIDEO_TS):",self.disc,True,values=optical_devices())
         self.row(form,'Local subtitle folder (SRT or ZIP, optional):',self.subtitles,True,
                  help_command=lambda:messagebox.showinfo('Local subtitle guidance',GUIDANCE))
         self.row(form,"Plex TV library folder:",self.library,True)
@@ -107,6 +112,7 @@ class App(tk.Tk):
             i=form.grid_size()[1]
             ttk.Label(form,text=label).grid(row=i,column=0,sticky='w',pady=4)
             ttk.Combobox(form,textvariable=var,values=values,state='readonly',width=30).grid(row=i,column=1,sticky='w',padx=8,pady=4)
+        self.row(form,"Jellyfin movie library folder:",self.movie_library,True)
         self.row(form,"Rip folder (auto: parent of disc folders):",self.rips,True)
         self.row(form,"MakeMKV program (optional):",self.makemkv,False)
         self.row(form,"MakeMKV automation program:",self.makemkvcon,False)
@@ -131,15 +137,15 @@ class App(tk.Tk):
     def save_settings(self):
         try:
             SETTINGS.parent.mkdir(parents=True,exist_ok=True)
-            SETTINGS.write_text(json.dumps({"existing_series":self.existing_series.get(),"subtitles":self.subtitles.get(),"existing_files":self.existing_files.get(),"disc":self.disc.get(),"rips":self.rips.get(),"library":self.library.get(),"makemkv":self.makemkv.get(),"makemkvcon":self.makemkvcon.get(),"profile":self.profile.get(),"drive_number":self.drive_number.get(),"ffprobe":self.ffprobe.get(),"convention":self.convention.get(),"audio_language":self.audio_language.get(),"auto_accept":self.auto_accept.get()},indent=2),encoding="utf-8")
+            SETTINGS.write_text(json.dumps({"existing_series":self.existing_series.get(),"subtitles":self.subtitles.get(),"existing_files":self.existing_files.get(),"disc":self.disc.get(),"rips":self.rips.get(),"library":self.library.get(),"makemkv":self.makemkv.get(),"makemkvcon":self.makemkvcon.get(),"profile":self.profile.get(),"drive_number":self.drive_number.get(),"ffprobe":self.ffprobe.get(),"convention":self.convention.get(),"audio_language":self.audio_language.get(),"auto_accept":self.auto_accept.get(),"movie_library":self.movie_library.get(),"movie_mode":self.movie_mode.get()},indent=2),encoding="utf-8")
         except OSError: pass
     def close(self):
         if self.automation_busy:
             messagebox.showinfo('DiscSteward is busy','Please wait for the current rip or mapping to finish before closing.'); return
         self.watch_stop.set(); self.save_settings(); self.destroy()
-    def row(self,parent,label,var,folder,button="Browse",help_command=None):
+    def row(self,parent,label,var,folder,button="Browse",help_command=None,values=()):
         i=parent.grid_size()[1]; ttk.Label(parent,text=label).grid(row=i,column=0,sticky="w",pady=4)
-        ttk.Entry(parent,textvariable=var,width=68).grid(row=i,column=1,sticky="ew",pady=4,padx=8)
+        (ttk.Combobox(parent,textvariable=var,values=values,width=66) if values else ttk.Entry(parent,textvariable=var,width=68)).grid(row=i,column=1,sticky="ew",pady=4,padx=8)
         buttons=ttk.Frame(parent); buttons.grid(row=i,column=2,sticky='e',pady=4)
         if help_command: ttk.Button(buttons,text='Subtitle help',command=help_command).pack(side='left',padx=(8,0))
         ttk.Button(buttons,text=button,command=lambda:self.choose(var,folder)).pack(side='left')
@@ -150,7 +156,7 @@ class App(tk.Tk):
         # the sensible starting point; for a folder, it is the folder itself.
         initialdir=(current if folder else current.parent) if current and current.exists() else None
         options={"initialdir":str(initialdir)} if initialdir else {}
-        filetypes=[("MakeMKV profiles","*.xml;*.mmcp.xml"), ("All files","*.*")] if var is self.profile else [("Programs","*.exe"), ("All files","*.*")]
+        filetypes=[("MakeMKV profiles","*.xml;*.mmcp.xml"), ("All files","*.*")] if var is self.profile else ([("Programs","*.exe")] if os.name=="nt" else [])+[("All files","*")]
         v=(filedialog.askdirectory(**options) if folder else
            filedialog.askopenfilename(filetypes=filetypes,**options))
         if v: var.set(v)
@@ -159,6 +165,7 @@ class App(tk.Tk):
         if not exe:
             for p in [r"C:\Program Files (x86)\MakeMKV\makemkv.exe",r"C:\Program Files\MakeMKV\makemkv.exe"]:
                 if Path(p).is_file(): exe=p; self.makemkv.set(p); break
+        exe=exe or shutil.which("makemkv") or ""
         if not exe or not Path(exe).is_file(): messagebox.showinfo("MakeMKV not found","Install MakeMKV, or use Browse beside MakeMKV program to select makemkv.exe."); return
         subprocess.Popen([exe]); self.status.set("MakeMKV opened. Rip the disc, then return here and click Make mapping.")
 
@@ -202,7 +209,7 @@ class App(tk.Tk):
     def find_makemkvcon(self):
         """Find MakeMKV's non-interactive executable without assuming one install path."""
         chosen=self.makemkvcon.get().strip()
-        candidates=[chosen] if chosen else []
+        candidates=[chosen, shutil.which("makemkvcon") or ""]
         candidates += [r"C:\Program Files (x86)\MakeMKV\makemkvcon64.exe",r"C:\Program Files\MakeMKV\makemkvcon64.exe",r"C:\Program Files (x86)\MakeMKV\makemkvcon.exe",r"C:\Program Files\MakeMKV\makemkvcon.exe"]
         for candidate in candidates:
             if candidate and Path(candidate).is_file(): self.makemkvcon.set(candidate); return candidate
@@ -240,17 +247,17 @@ class App(tk.Tk):
                 self.rip_settings['drive']=resolve_rip_drive(self.rip_settings['executable'], self.prepare_source)
                 self.rip_settings['disc_name']=makemkv_disc_name(self.rip_settings['executable'], self.rip_settings['drive'])
                 require_disc(self.prepare_source,self.rip_settings['fingerprint'])
-            prepared=scan(self.prepare_source)
+            with navigation(self.prepare_source) as folder:
+                prepared=scan(folder); database=discdb_lookup(prepared.bdmv)
             if then_rip: require_disc(self.prepare_source,self.rip_settings['fingerprint'])
             destination=reserve_disc_folder(
                 self.active_rips,
-                disc_folder_name(prepared.bdmv, self.rip_settings.get('disc_name', '') if then_rip else '')
+                disc_folder_name(prepared.bdmv, (self.rip_settings.get('disc_name') or (volume_label(self.prepare_source) if is_image(self.prepare_source) else '')) if then_rip else '')
             ) if then_rip else Path(self.active_rips)
             destination.mkdir(parents=True,exist_ok=True)
             self.active_rips=str(destination)
             # This record lets the user retain the disc evidence even if it is
             # ejected after MakeMKV finishes.  The in-memory Scan is used to map.
-            database=discdb_lookup(prepared.bdmv)
             candidates,_,_,_=classify(prepared.playlists,900,7200)
             local=local_assignments(prepared.bdmv,candidates) if prepared.disc_type == "blu-ray" and not database else {}
             series,season=disc_identity(prepared.bdmv) if prepared.disc_type == "blu-ray" else (None,None)
@@ -329,8 +336,21 @@ class App(tk.Tk):
             threading.Thread(target=self.watch_worker,args=(self.watch_stop,),daemon=True).start()
 
     def rip_done(self):
+        if self.movie_mode.get():
+            self.automation_busy=False
+            self.status.set("MakeMKV completed. Working out the film and its extras…")
+            self.sort_movie(self.active_rips,[self.prepared_database] if (self.prepared_database or {}).get('titles') else [])
+            return
         self.status.set("MakeMKV completed. Matching prepared disc programmes to MKVs…")
         threading.Thread(target=self.worker,args=(self.prepared_scan,True),daemon=True).start()
+
+    def sort_movie(self,folder=None,records=()):
+        """Review and apply a Jellyfin movie layout; nothing moves before Apply."""
+        folder=folder or filedialog.askdirectory(title='Folder of MKVs from one movie disc',
+                                                 initialdir=self.makemkv_destination() or None)
+        if not folder: return
+        self.save_settings()
+        MovieWindow(self,Path(folder),self.movie_library,self.ffprobe.get(),records)
 
     def automation_failed(self,title,detail):
         self.automation_busy=False; self.status.set(title); messagebox.showerror(title,detail)
@@ -392,8 +412,12 @@ class App(tk.Tk):
             # Automated runs reuse the pre-rip scan so mapping does not depend on
             # the disc still being mounted after MakeMKV has completed.
             rip_folder=self.active_rips if prepared_scan else self.rips.get()
-            active_scan=prepared_scan or scan(self.disc.get())
-            result=match_rips(active_scan,rip_folder,self.ffprobe.get(),database_record=self.prepared_database if prepared_scan else None,local_record=self.prepared_local if prepared_scan else None)
+            active_scan=prepared_scan; database=self.prepared_database if prepared_scan else None
+            if not active_scan:
+                with navigation(self.disc.get()) as folder:
+                    active_scan=scan(folder)
+                    database=discdb_lookup(active_scan.bdmv) or {"source":"TheDiscDb","status":"no matching disc or lookup unavailable"}
+            result=match_rips(active_scan,rip_folder,self.ffprobe.get(),database_record=database,local_record=self.prepared_local if prepared_scan else None)
             # The disc title is useful context for manual review, but is never
             # treated as proof of an episode number.
             if prepared_scan:

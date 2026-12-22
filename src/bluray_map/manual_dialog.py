@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+from .desktop import open_file
 from .manual import manual_target, move_manual
 from .ripmatch import duration_details, audio_tracks
 from .timeformat import format_duration
@@ -329,7 +330,7 @@ class ManualMatchWindow(tk.Toplevel):
         threading.Thread(target=work, daemon=True).start()
 
     def play(self):
-        try: os.startfile(str(self.selected()))
+        try: open_file(self.selected())
         except (ValueError, OSError) as error: messagebox.showerror('Cannot play file', str(error), parent=self)
 
     def browse(self):
