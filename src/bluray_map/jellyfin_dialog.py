@@ -3,6 +3,7 @@ import queue
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
+from .autosort import leave_alone
 from .desktop import open_file
 from .jellyfin import FOLDERS, apply_plan, length, make_plan, rip_groups
 
@@ -12,7 +13,7 @@ FILM = 'The film'
 class MovieWindow(tk.Toplevel):
     def __init__(self, parent, folder, library, ffprobe, records=()):
         super().__init__(parent)
-        self.title('Sort a movie rip for Jellyfin'); self.geometry('980x620')
+        self.title('Sort a movie rip for Jellyfin'); self.geometry('1120x620')
         self.folder, self.library, self.plan, self.rows = folder, library, None, []
         self.events = queue.Queue()
         self.film, self.year, self.status = tk.StringVar(), tk.StringVar(), tk.StringVar(
@@ -24,7 +25,7 @@ class MovieWindow(tk.Toplevel):
         ttk.Entry(top, textvariable=self.year, width=6).pack(side='left', padx=8)
         self.apply_button = ttk.Button(top, text='Move into library', command=self.apply, state='disabled')
         self.apply_button.pack(side='right')
-        ttk.Label(self, textvariable=self.status, wraplength=940, padding=(12, 0)).pack(fill='x')
+        ttk.Label(self, textvariable=self.status, wraplength=1080, padding=(12, 0)).pack(fill='x')
         holder = ttk.Frame(self, padding=12); holder.pack(fill='both', expand=True)
         canvas = tk.Canvas(holder, highlightthickness=0)
         bar = ttk.Scrollbar(holder, orient='vertical', command=canvas.yview)
@@ -36,6 +37,7 @@ class MovieWindow(tk.Toplevel):
         def work():
             try:
                 files = [f for group in rip_groups(folder).values() for f in group] or sorted(folder.glob('*.mkv'))
+                leave_alone(folder, '', files)  # The watcher must not move files under this review.
                 self.events.put(make_plan(folder, files, ffprobe, records, folder.name))
             except Exception as error: self.events.put(error)
         threading.Thread(target=work, daemon=True).start()

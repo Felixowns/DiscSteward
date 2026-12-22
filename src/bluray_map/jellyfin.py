@@ -23,6 +23,7 @@ from .ripmatch import duration_details
 RIP_NAME = re.compile(r'^(?P<prefix>.*?)(?:-[A-Z]{1,2}\d{1,3})?_t(?P<number>\d{2,3})\.mkv$')
 FOLDERS = ['extras', 'behind the scenes', 'deleted scenes', 'featurettes', 'interviews', 'scenes',
            'shorts', 'trailers', 'clips', 'other']
+OWN_FILES = {'prepared-disc.json', 'DiscSteward-MakeMKV.log'}  # Written by an automated rip.
 STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'discsteward'
 
 
@@ -234,7 +235,11 @@ def apply_plan(plan, library, journal=None) -> list[tuple[Path, Path]]:
         for source, target in reversed(done): move_file_no_replace(target, source)
         _remove_empty(Path(library) / plan.folder_name)
         raise
-    if plan.source.resolve() != Path(library).resolve(): _remove_empty(plan.source)
+    if plan.source.resolve() != Path(library).resolve():
+        left = list(plan.source.iterdir())
+        if left and all(p.name in OWN_FILES for p in left):
+            for path in left: path.unlink()
+        _remove_empty(plan.source)
     return moves
 
 
