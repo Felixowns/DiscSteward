@@ -3,6 +3,8 @@
 This fork adds Linux support and Jellyfin movie sorting. The original Windows
 app and its TV-episode tools still work as described in the [README](README.md).
 
+For day-to-day use, see the step-by-step [guide](GUIDE.md).
+
 ## Install
 
 You need MakeMKV, FFmpeg and `eject`. The desktop window also needs `python3-tk`.

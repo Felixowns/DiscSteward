@@ -1,6 +1,6 @@
 # DiscSteward
 
-> **This fork adds Linux support and Jellyfin movie sorting: see [LINUX.md](LINUX.md).**
+> **This fork adds Linux support and Jellyfin movie sorting: see [LINUX.md](LINUX.md) to install and [GUIDE.md](GUIDE.md) for step-by-step use.**
 
 DiscSteward is a Windows app that helps you identify the TV episodes in a
 Blu-ray or DVD rip. It compares the disc's programmes with the MKV files made
