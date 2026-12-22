@@ -14,6 +14,7 @@ from .discdb import lookup
 from .dvdimage import navigation, volume_label
 from .jellyfin import STATE, apply_plan, describe, make_plan, rip_groups, undo_last
 
+RETRY = 600  # Seconds before asking again after a failed lookup.
 SETTLE = 90  # Seconds without any change before a rip counts as finished.
 
 
@@ -87,6 +88,7 @@ def watch(root, library, ffprobe, interval=15, settle=SETTLE):
             print(f'[{datetime.now():%Y-%m-%d %H:%M}] Rip finished: {key[0].name}', flush=True)
             plan = sort_group(key[0], files, library, ffprobe, True, root)
             if plan.certain: notify('Movie sorted', f'{plan.folder_name}: {len(plan.rips)} files')
+            elif plan.offline: seen[name] = (state, time.monotonic() + RETRY)
             else:
                 notify('Rip needs a look', f'{key[0].name}: {plan.problems[0]}')
                 leave_alone(*key, files)

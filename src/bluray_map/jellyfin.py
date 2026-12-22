@@ -46,6 +46,7 @@ class Plan:
     title: str = ''
     year: int | None = None
     evidence: str = ''
+    offline: bool = False    # The lookup failed, so trying again later may work.
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -183,7 +184,8 @@ def make_plan(source, files, ffprobe='ffprobe', records=(), label='', online=Tru
     film = None; candidates = []
     if online and not plan.problems:
         try: film, candidates = identify_film(titles, main.seconds)
-        except (OSError, ValueError, KeyError) as error: plan.problems.append(f'Film lookup failed: {error}')
+        except (OSError, ValueError, KeyError) as error:
+            plan.offline = True; plan.problems.append(f'Film lookup failed: {error}')
     if film:
         plan.title, plan.year = film['title'], film['year']
         plan.evidence = f"title and running time match {film['url']}"

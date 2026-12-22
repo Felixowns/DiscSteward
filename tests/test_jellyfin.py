@@ -134,13 +134,13 @@ class MoveTests(Case):
 
 
 class WatchTests(Case):
-    def run_watch(self, held, ticks):
+    def run_watch(self, held, ticks, offline=False):
         """Run the loop with a fake clock; return the folders it sorted."""
         self.rip([5820]); clock = [0]; sorted_ = []
         def sleep(seconds):
             clock[0] += seconds
             if clock[0] > ticks: raise KeyboardInterrupt
-        plan = type('P', (), {'certain': False, 'problems': ['unsure'], 'rips': []})()
+        plan = type('P', (), {'certain': False, 'problems': ['unsure'], 'offline': offline, 'rips': []})()
         with patch.object(autosort.time, 'monotonic', lambda: clock[0]), patch.object(autosort.time, 'sleep', sleep), \
              patch.object(autosort, 'open_files', return_value=held), patch.object(autosort, 'notify'), \
              patch.object(autosort, 'STATE', self.root / 'state'), patch('sys.stdout', io.StringIO()), \
@@ -153,6 +153,16 @@ class WatchTests(Case):
 
     def test_unsure_rip_is_reported_only_once(self):
         self.assertEqual(self.run_watch(set(), 600), ['DISC'])
+
+    def test_failed_lookup_is_retried_later(self):
+        self.assertEqual(self.run_watch(set(), 1000, offline=True), ['DISC', 'DISC'])
+
+    def test_rate_limit_is_retried_not_read_as_no_match(self):
+        replies = [{'error': {'code': 'ratelimited'}}, {'query': {'search': []}}]
+        with patch.object(filmlookup, '_json', side_effect=replies), patch.object(filmlookup.time, 'sleep') as sleep:
+            self.assertEqual(filmlookup.film_candidates('Elf'), []); sleep.assert_called_once()
+        with patch.object(filmlookup, '_json', return_value=replies[0]), patch.object(filmlookup.time, 'sleep'), \
+             self.assertRaises(OSError): filmlookup.film_candidates('Elf')
 
     def test_undone_film_is_not_sorted_again(self):
         source = self.rip([5820]); state = self.root / 'state'

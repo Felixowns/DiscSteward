@@ -6,7 +6,9 @@ weak evidence (remakes share names), so callers must also check the running time
 from __future__ import annotations
 import json
 import re
+import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from .discdb import ENDPOINT
@@ -45,7 +47,17 @@ def _json(request, timeout=15):
 
 def _wikidata(**query):
     url = WIKIDATA + urllib.parse.urlencode({**query, 'format': 'json'})
-    return _json(urllib.request.Request(url, headers={'User-Agent': AGENT}))
+    for wait in (5, 20, None):
+        try:
+            data = _json(urllib.request.Request(url, headers={'User-Agent': AGENT}))
+            # A refusal can also arrive as a normal reply; it must not look like "no such film".
+            if 'error' not in data: return data
+            problem = OSError(f"Wikidata: {data['error'].get('code')}")
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 503): raise
+            problem = error
+        if wait: time.sleep(wait)
+    raise problem
 
 
 def _values(claims, name):
@@ -59,14 +71,17 @@ def film_candidates(title) -> list[dict]:
     ids = [row['title'] for row in found.get('query', {}).get('search', [])]
     if not ids: return []
     entities = _wikidata(action='wbgetentities', ids='|'.join(ids), props='labels|aliases|claims',
-                         languages='en')['entities']
+                         languages='en|mul')['entities']
     wanted = title_key(title); results = []
     for key in ids:
         entity = entities.get(key, {}); claims = entity.get('claims', {})
         # IMDb title IDs exclude the songs, albums and games that share film names.
         if not any(str(v).startswith('tt') for v in _values(claims, 'P345')): continue
-        label = entity.get('labels', {}).get('en', {}).get('value', '')
-        names = [label] + [a['value'] for a in entity.get('aliases', {}).get('en', [])]
+        # Wikidata keeps names shared by all languages under 'mul' instead of 'en'.
+        labels = [entity.get('labels', {}).get(k, {}).get('value') for k in ('en', 'mul')]
+        label = next(filter(None, labels), '')
+        names = [n for n in labels if n] + [a['value'] for k in ('en', 'mul')
+                                            for a in entity.get('aliases', {}).get(k, [])]
         if not label or wanted not in map(title_key, names): continue
         minutes = [float(v['amount']) * MINUTES[unit] for v in _values(claims, 'P2047')
                    if (unit := v['unit'].rsplit('/', 1)[-1]) in MINUTES]

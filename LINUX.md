@@ -27,7 +27,8 @@ About 90 seconds after MakeMKV stops writing, the watcher:
 5. moves everything into `Movie (Year)/`, with extras in Jellyfin's subfolders.
 
 If any of steps 1-3 is unsure (TV discs, two cuts of a film, remakes of similar
-length, no internet), nothing moves and you get a desktop notification. It never
+length), nothing moves and you get a desktop notification. If the lookup site is
+unreachable, it tries again every ten minutes. It never
 overwrites or deletes a video, and never adds to a film that is already there.
 
 Only the disc title, film title and disc fingerprint are sent, to Wikidata and TheDiscDb.
