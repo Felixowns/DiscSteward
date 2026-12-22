@@ -23,7 +23,7 @@ About 90 seconds after MakeMKV stops writing, the watcher:
 2. takes the longest remaining title as the film;
 3. finds the film's name and year from the disc title **and** running time;
 4. names extras that TheDiscDb knows for this disc or another edition, matching on
-   running time, and calls the rest `Extra 1 (4 min)`;
+   running time (three minutes or longer for other editions), and calls the rest `Extra 1 (4 min)`;
 5. moves everything into `Movie (Year)/`, with extras in Jellyfin's subfolders.
 
 If any of steps 1-3 is unsure (TV discs, two cuts of a film, remakes of similar

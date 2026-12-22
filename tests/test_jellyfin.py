@@ -62,14 +62,15 @@ class PlanTests(Case):
         self.assertFalse(self.plan(self.rip([6000, 6300], 'CUTS')).certain)
 
     def test_extras_named_only_by_unique_running_time(self):
-        source = self.rip([5820, 200, 300, 300.5, 77])
+        source = self.rip([5820, 200, 300, 300.5, 77, 240])
         names = [{'seconds': 200, 'title': 'Making: The Film', 'type': 'Extra'},
                  {'seconds': 300, 'title': 'Ambiguous', 'type': 'DeletedScene'},
-                 {'seconds': 77, 'title': 'Theatrical Trailer', 'type': 'Trailer'}]
+                 {'seconds': 240, 'title': 'Theatrical Trailer', 'type': 'Trailer'},
+                 {'seconds': 77, 'title': 'Too short to trust', 'type': 'Extra'}]
         plan = self.plan(source, [film('Some Film', 2003, 97)], names)
         self.assertEqual([(r.folder, r.name) for r in plan.rips[1:]], [
             ('behind the scenes', 'Making - The Film'), ('extras', 'Extra 1 (5 min)'),
-            ('extras', 'Extra 2 (5 min)'), ('trailers', 'Theatrical Trailer')])
+            ('extras', 'Extra 2 (5 min)'), ('extras', 'Extra 3 (1 min)'), ('trailers', 'Theatrical Trailer')])
 
     def test_lookup_failure_is_not_a_guess(self):
         source = self.rip([5820])

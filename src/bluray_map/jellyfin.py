@@ -106,7 +106,7 @@ def find_joined(rips) -> dict[int, list[Rip]]:
                 parts = end - start + 1
                 if seconds > whole.seconds + parts: break
                 if (parts > 1 and abs(seconds - whole.seconds) <= 0.5 * parts
-                        and abs(size - whole.size) <= whole.size * 0.005):
+                        and abs(size - whole.size) <= whole.size * 0.001):
                     joined[whole.number] = others[start:end + 1]
     return joined
 
@@ -121,12 +121,12 @@ def folder_for(kind, title) -> str:
     return 'extras'
 
 
-def name_from_database(rips, rows, source, tolerance) -> int:
+def name_from_database(rips, rows, source, tolerance, shortest=0) -> int:
     """Name extras whose running time matches exactly one database title, both ways."""
     count = 0
     unique = {(r['title'], r['type'], r['seconds']): r for r in rows if r['type'] != 'Episode'}.values()
     for rip in rips:
-        if rip.name or not rip.folder or rip.joined: continue
+        if rip.name or not rip.folder or rip.joined or rip.seconds < shortest: continue
         near = [r for r in unique if abs(r['seconds'] - rip.seconds) <= tolerance]
         if len({r['title'] for r in near}) != 1 or near[0]['type'] == 'MainMovie': continue
         rivals = [r for r in rips if r is not rip and abs(r.seconds - rip.seconds) <= 2 * tolerance]
@@ -193,7 +193,7 @@ def make_plan(source, files, ffprobe='ffprobe', records=(), label='', online=Tru
                              f'({length(main.seconds)}).' + (f' Possible: {options}.' if options else ''))
     if record: name_from_database(rips, named_rows(record['titles']), 'TheDiscDb, this exact disc', 1.5)
     if film and online:
-        try: name_from_database(rips, edition_titles(film), 'TheDiscDb, another edition', 1)
+        try: name_from_database(rips, edition_titles(film), 'TheDiscDb, another edition', 1, 180)  # Short clips match by chance.
         except (OSError, ValueError, KeyError): pass  # Names are a bonus; numbering still works.
     number = 0
     for rip in sorted(rips, key=lambda r: r.number):
